@@ -38,6 +38,12 @@ ENGINES = [
 # Fewer usable results than this and the next engine is asked too: see web.mjs.
 MIN_USABLE_RESULTS = 3
 
+
+# WEB_SEARCH_DEBUG=1 prints what each engine answered to stderr: see web.mjs.
+def debug(msg):
+    if os.environ.get('WEB_SEARCH_DEBUG'):
+        print(f'[web-search] {msg}', file=sys.stderr)
+
 # A real results page carries dozens of links even when nothing matched. One with almost none is
 # an interstitial, whatever its wording says.
 MIN_SERP_ANCHORS = 10
@@ -423,12 +429,14 @@ def search(query, max_results):
     for engine in ENGINES:
         try:
             answer = search_engine(engine, query, max_results, False)
+            debug(f"{engine[0]}: {'bot check' if answer == 'challenged' else f'{len(answer)} result(s)'}")
             if answer == 'challenged':
                 challenged = challenged or engine
             else:
                 results = merge(results, answer, max_results)
         except Exception as e:
             failure = failure or e
+            debug(f'{engine[0]}: failed ({e})')
         if len(results) >= enough:
             return results
     if challenged:

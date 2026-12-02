@@ -28,6 +28,9 @@ const ENGINES = [
 // Fewer usable results than this and the next engine is asked too. An engine whose page changed
 // does not fail; it answers with one stray link, which only a count tells from a real answer.
 const MIN_USABLE_RESULTS = 3;
+// WEB_SEARCH_DEBUG=1 prints what each engine answered to stderr. Off by default: an agent reads
+// stderr too, and which engine answered is no use to it.
+const debug = msg => process.env.WEB_SEARCH_DEBUG && console.error(`[web-search] ${msg}`);
 
 // A real results page carries dozens of links even when nothing matched. One with almost none is
 // an interstitial, whatever its wording says.
@@ -318,10 +321,12 @@ async function search(query, max) {
   for (const engine of ENGINES) {
     try {
       const answer = await searchEngine(engine, query, max, false);
+      debug(`${engine.name}: ${answer === 'challenged' ? 'bot check' : `${answer.length} result(s)`}`);
       if (answer === 'challenged') challenged ??= engine;
       else results = merge(results, answer, max);
     } catch (e) {
       failure ??= e;
+      debug(`${engine.name}: failed (${e.message})`);
     }
     if (results.length >= enough) return results;
   }
