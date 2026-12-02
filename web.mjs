@@ -17,9 +17,20 @@ const PORT = Number(process.env.WEB_SEARCH_PORT ?? 9333);
 // challenge, and a solved check persists on it.
 const PROFILE = process.env.WEB_SEARCH_PROFILE ?? join(homedir(), '.config', 'web-search', 'chrome');
 
-// Brave, not Google: Google and Bing wrap every result link in an opaque redirect, so almost none
-// of the visible links survive as a usable URL. Brave returns real hrefs and runs its own index.
-const SEARCH_URL = 'https://search.brave.com/search?q=';
+// DuckDuckGo first, Brave second, never Google or Bing: those two wrap every result link in an
+// opaque redirect, so almost none of the visible links survive as a usable URL. Brave started doing
+// the same in November 2026 (`search.brave.com/go/v1#<token>`) and keeps only its direct links, so
+// it is the fallback. DuckDuckGo's HTML version carries each address in its link's `uddg` parameter.
+const ENGINES = [
+  { name: 'duckduckgo', url: q => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}` },
+  { name: 'brave', url: q => `https://search.brave.com/search?q=${encodeURIComponent(q)}` },
+];
+// Fewer usable results than this and the next engine is asked too. An engine whose page changed
+// does not fail; it answers with one stray link, which only a count tells from a real answer.
+const MIN_USABLE_RESULTS = 3;
+// WEB_SEARCH_DEBUG=1 prints what each engine answered to stderr. Off by default: an agent reads
+// stderr too, and which engine answered is no use to it.
+const debug = msg => process.env.WEB_SEARCH_DEBUG && console.error(`[web-search] ${msg}`);
 
 // A real results page carries dozens of links even when nothing matched. One with almost none is
 // an interstitial, whatever its wording says.
@@ -288,34 +299,70 @@ async function stopBrowser() {
 
 // The in-page extraction is shared with python/web.py, so a fix to it lands in both.
 const EXTRACT = new URL('./shared/extract.js', import.meta.url);
-const extractionScript = max => `(${readFileSync(EXTRACT, 'utf8')})(${max})`;
+const extractionScript = (max, engine) => `(${readFileSync(EXTRACT, 'utf8')})(${max}, ${JSON.stringify(engine)})`;
 
-const interstitial = d => d.blocked || (d.results.length === 0 && d.anchors < MIN_SERP_ANCHORS);
+// Only a page with no results at all: a results page for "recaptcha" prints the word back.
+const interstitial = d => d.results.length === 0 && (d.blocked || d.anchors < MIN_SERP_ANCHORS);
 
-async function extract(tab, max) {
-  const raw = await tab.evaluate(extractionScript(max));
+async function extract(tab, max, engine) {
+  const raw = await tab.evaluate(extractionScript(max, engine));
   if (typeof raw !== 'string') throw new Error('the search page returned nothing to extract');
   return JSON.parse(raw);
+}
+
+// Each engine in order until one answers with enough results. A bot check is not raised on the
+// first sight of it: another engine may answer without one, and that is not worth interrupting the
+// user for. Only when no engine answered well enough is the challenged one's window raised.
+async function search(query, max) {
+  const enough = Math.min(max, MIN_USABLE_RESULTS);
+  let results = [];
+  let challenged;
+  let failure;
+  for (const engine of ENGINES) {
+    try {
+      const answer = await searchEngine(engine, query, max, false);
+      debug(`${engine.name}: ${answer === 'challenged' ? 'bot check' : `${answer.length} result(s)`}`);
+      if (answer === 'challenged') challenged ??= engine;
+      else results = merge(results, answer, max);
+    } catch (e) {
+      failure ??= e;
+      debug(`${engine.name}: failed (${e.message})`);
+    }
+    if (results.length >= enough) return results;
+  }
+  if (challenged) {
+    try {
+      // The challenged engine was asked first for a reason, so its results lead once it answers.
+      results = merge(await searchEngine(challenged, query, max, true), results, max);
+    } catch (e) {
+      // A partial answer from another engine is what the agent has; the check stays open for later.
+      if (results.length === 0) throw e;
+      console.error(`${challenged.name}: bot check not completed; returning the other engine's results.`);
+    }
+    return results;
+  }
+  if (results.length === 0 && failure) throw failure;
+  return results;
 }
 
 // A bot check is a gate a human opens once: it does not clear on its own, and the solve persists
 // on the profile. So raise the window, wait for the page to become a results page, and answer the
 // same search, instead of retrying against a wall.
-async function search(query, max) {
-  const url = SEARCH_URL + encodeURIComponent(query);
+async function searchEngine(engine, query, max, allowChallenge) {
   const tab = await newTab();
   let keepOpen = false;
   try {
-    await tab.navigate(url);
-    let data = await extract(tab, max);
+    await tab.navigate(engine.url(query));
+    let data = await extract(tab, max, engine.name);
     if (interstitial(data)) {
+      if (!allowChallenge) return 'challenged';
       await tab.show();
       console.error('Bot check on the search page: complete it in the Chrome window (once; it persists).');
       const deadline = Date.now() + CHALLENGE_WAIT_MS;
       for (;;) {
         await sleep(1000);
         try {
-          data = await extract(tab, max);
+          data = await extract(tab, max, engine.name);
           if (!interstitial(data)) break;
         } catch {}
         if (Date.now() >= deadline) {
@@ -333,6 +380,19 @@ async function search(query, max) {
   } finally {
     if (!keepOpen) await tab.close();
   }
+}
+
+// Earlier results first, a later list's only where they add a page not already listed.
+function merge(first, then, max) {
+  const seen = new Set(first.map(r => r.url));
+  const out = [...first];
+  for (const r of then) {
+    if (out.length >= max) break;
+    if (seen.has(r.url)) continue;
+    seen.add(r.url);
+    out.push(r);
+  }
+  return out.slice(0, max);
 }
 
 function formatResults(query, results) {

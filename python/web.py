@@ -30,8 +30,19 @@ PORT = int(os.environ.get('WEB_SEARCH_PORT') or 9333)
 PROFILE = os.environ.get('WEB_SEARCH_PROFILE') or str(Path.home() / '.config' / 'web-search' / 'chrome')
 MACOS = platform.system() == 'Darwin'
 
-# Brave, not Google: see web.mjs.
-SEARCH_URL = 'https://search.brave.com/search?q='
+# DuckDuckGo first, Brave second, never Google or Bing: see web.mjs.
+ENGINES = [
+    ('duckduckgo', 'https://html.duckduckgo.com/html/?q='),
+    ('brave', 'https://search.brave.com/search?q='),
+]
+# Fewer usable results than this and the next engine is asked too: see web.mjs.
+MIN_USABLE_RESULTS = 3
+
+
+# WEB_SEARCH_DEBUG=1 prints what each engine answered to stderr: see web.mjs.
+def debug(msg):
+    if os.environ.get('WEB_SEARCH_DEBUG'):
+        print(f'[web-search] {msg}', file=sys.stderr)
 
 # A real results page carries dozens of links even when nothing matched. One with almost none is
 # an interstitial, whatever its wording says.
@@ -396,34 +407,72 @@ def stop_browser():
 
 
 def interstitial(d):
-    return d['blocked'] or (len(d['results']) == 0 and d['anchors'] < MIN_SERP_ANCHORS)
+    # Only a page with no results at all: a results page for "recaptcha" prints the word back.
+    return len(d['results']) == 0 and (d['blocked'] or d['anchors'] < MIN_SERP_ANCHORS)
 
 
-def extract(tab, max_results):
+def extract(tab, max_results, engine):
     script = (ROOT / 'shared' / 'extract.js').read_text('utf-8')
-    raw = tab.evaluate(f'({script})({max_results})')
+    raw = tab.evaluate(f'({script})({max_results}, {json.dumps(engine)})')
     if not isinstance(raw, str):
         raise RuntimeError('the search page returned nothing to extract')
     return json.loads(raw)
 
 
+# Each engine in order until one answers with enough results. A bot check is raised only when no
+# engine answered well enough: another engine may answer without one. See web.mjs.
+def search(query, max_results):
+    enough = min(max_results, MIN_USABLE_RESULTS)
+    results = []
+    challenged = None
+    failure = None
+    for engine in ENGINES:
+        try:
+            answer = search_engine(engine, query, max_results, False)
+            debug(f"{engine[0]}: {'bot check' if answer == 'challenged' else f'{len(answer)} result(s)'}")
+            if answer == 'challenged':
+                challenged = challenged or engine
+            else:
+                results = merge(results, answer, max_results)
+        except Exception as e:
+            failure = failure or e
+            debug(f'{engine[0]}: failed ({e})')
+        if len(results) >= enough:
+            return results
+    if challenged:
+        try:
+            # The challenged engine was asked first for a reason, so its results lead once it answers.
+            results = merge(search_engine(challenged, query, max_results, True), results, max_results)
+        except Exception:
+            # A partial answer from another engine is what the agent has; the check stays open for later.
+            if not results:
+                raise
+            print(f"{challenged[0]}: bot check not completed; returning the other engine's results.", file=sys.stderr)
+        return results
+    if not results and failure:
+        raise failure
+    return results
+
+
 # A bot check is a gate a human opens once: raise the window, wait for the page to become a results
 # page, and answer the same search, instead of retrying against a wall.
-def search(query, max_results):
-    url = SEARCH_URL + urllib.parse.quote(query, safe="-_.!~*'()")
+def search_engine(engine, query, max_results, allow_challenge):
+    name, base = engine
     tab = Tab()
     keep_open = False
     try:
-        tab.navigate(url)
-        data = extract(tab, max_results)
+        tab.navigate(base + urllib.parse.quote(query, safe="-_.!~*'()"))
+        data = extract(tab, max_results, name)
         if interstitial(data):
+            if not allow_challenge:
+                return 'challenged'
             tab.show()
             print('Bot check on the search page: complete it in the Chrome window (once; it persists).', file=sys.stderr)
             deadline = time.monotonic() + CHALLENGE_WAIT_S
             while True:
                 time.sleep(1)
                 try:
-                    data = extract(tab, max_results)
+                    data = extract(tab, max_results, name)
                     if not interstitial(data):
                         break
                 except Exception:
@@ -440,6 +489,20 @@ def search(query, max_results):
     finally:
         if not keep_open:
             tab.close()
+
+
+# Earlier results first, a later list's only where they add a page not already listed.
+def merge(first, then, max_results):
+    seen = {r['url'] for r in first}
+    out = list(first)
+    for r in then:
+        if len(out) >= max_results:
+            break
+        if r['url'] in seen:
+            continue
+        seen.add(r['url'])
+        out.append(r)
+    return out[:max_results]
 
 
 def format_results(query, results):
