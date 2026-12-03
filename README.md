@@ -84,3 +84,7 @@ It's maintained on a best-effort basis, so replies and fixes may take a while.
 If this is useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/U6U21EB7NZ). It came out of [Reika](https://github.com/alexwkleung/reika), a coding agent designed for small local models.
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U6U21EB7NZ)
+
+## License
+
+Apache-2.0, see [`LICENSE`](LICENSE). The vendored defuddle bundle in `vendor/` is MIT, see [`vendor/defuddle.LICENSE`](vendor/defuddle.LICENSE).
