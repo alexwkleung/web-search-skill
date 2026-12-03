@@ -7,7 +7,9 @@ A web search and page-reading skill for coding agents. It drives a real Chrome o
 ./web.sh read https://vitest.dev/guide/mocking
 ```
 
-Searches go to DuckDuckGo's HTML page, whose links carry each result's real address, with Brave as a fallback when it returns fewer than 3 results. Google and Bing route every link through a tracking redirect, and since November 2026 Brave does the same for most of its ranked results, which is why it comes second. The browser runs minimized on a profile of its own, which is what keeps bot checks rare. When a check appears and the other engine can't answer either, the window comes up for you to solve it once, and the same search then finishes. `read` loads the page in that browser and turns it into markdown with [defuddle](https://github.com/kepano/defuddle), which runs inside the page. Its browser bundle is vendored in `vendor/` (see [Updating defuddle](#updating-defuddle)).
+- **`search`** asks DuckDuckGo's HTML page first, because its links carry each result's real address. If it returns fewer than 3 results, Brave fills in. Google and Bing aren't used: they route every link through a tracking redirect, and since November 2026 Brave does the same for most of its ranked results, which is why it comes second.
+- **`read`** loads the page in the same browser and turns it into markdown with [defuddle](https://github.com/kepano/defuddle), which runs inside the page. Its browser bundle is vendored in `vendor/` (see [Updating defuddle](#updating-defuddle)).
+- **Bot checks** stay rare because the browser runs minimized on a profile of its own. If one appears and the other engine can't answer either, the window comes up for you to solve it once, and the same search then finishes.
 
 macOS first. Linux should work, but it's untested, and the Chrome window is visible there. Windows isn't supported yet.
 
