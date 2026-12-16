@@ -9,7 +9,7 @@ A web search and page-reading skill for coding agents. It drives a real Chrome o
 
 - **`search`** asks DuckDuckGo's HTML page first, because its links carry each result's real address. If it returns fewer than 3 results, Brave fills in. Google and Bing aren't used: they route every link through a tracking redirect, and since November 2026 Brave does the same for most of its ranked results, which is why it comes second.
 - **`read`** loads the page in the same browser and turns it into markdown with [defuddle](https://github.com/kepano/defuddle), which runs inside the page. Its browser bundle is vendored in `vendor/` (see [Updating defuddle](#updating-defuddle)).
-- **Bot checks** stay rare because the browser runs minimized on a profile of its own. If one appears and the other engine can't answer either, the window comes up for you to solve it once, and the same search then finishes.
+- **Bot checks** stay rare because the browser runs minimized on a profile of its own. If one appears and the other engine can't answer either, the window comes up for you to solve it once, and the same search then finishes. If one engine says nothing matched and the other asks for a check, the search returns right away and the check's window is left up for you.
 
 macOS first. Linux should work, but it's untested, and the Chrome window is visible there. Windows isn't supported yet.
 
@@ -69,7 +69,7 @@ Then check that `read` still works. A major version could change defuddle's API,
 
 ## Status and bugs
 
-This is new, and so far it's been tested on one machine: macOS with Chrome. It drives a real browser and reads a live search page, so it can break when Chrome, macOS, DuckDuckGo or Brave change. DuckDuckGo's own bot check hasn't been seen yet (150 searches from a fresh profile, none challenged), so how it behaves after a solve is untested. If something doesn't work, [open an issue](https://github.com/alexwkleung/web-search-skill/issues) and include:
+This is new, and so far it's been tested on one machine: macOS with Chrome. It drives a real browser and reads a live search page, so it can break when Chrome, macOS, DuckDuckGo or Brave change. DuckDuckGo's own bot check has been seen once: after the puzzle it shows a button to continue to the results, where Brave's check redirects by itself, and the search finished once the button was clicked. If something doesn't work, [open an issue](https://github.com/alexwkleung/web-search-skill/issues) and include:
 
 - your OS and Chrome (or Chromium) version, and your Node version (or Python version, if you used `python/web.py`)
 - the command you ran, its output and its exit code

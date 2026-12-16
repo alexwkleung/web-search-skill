@@ -408,7 +408,8 @@ def stop_browser():
 
 def interstitial(d):
     # Only a page with no results at all: a results page for "recaptcha" prints the word back.
-    return len(d['results']) == 0 and (d['blocked'] or d['anchors'] < MIN_SERP_ANCHORS)
+    # `empty` (the engine's own "nothing matched" line) comes first: that page is as thin as a check.
+    return len(d['results']) == 0 and not d.get('empty') and (d['blocked'] or d['anchors'] < MIN_SERP_ANCHORS)
 
 
 def extract(tab, max_results, engine):
@@ -425,13 +426,17 @@ def search(query, max_results):
     enough = min(max_results, MIN_USABLE_RESULTS)
     results = []
     challenged = None
+    empty = False
     failure = None
     for engine in ENGINES:
         try:
             answer = search_engine(engine, query, max_results, False)
-            debug(f"{engine[0]}: {'bot check' if answer == 'challenged' else f'{len(answer)} result(s)'}")
+            said = {'challenged': 'bot check', 'empty': 'says no results'}.get(answer) if isinstance(answer, str) else None
+            debug(f'{engine[0]}: {said or f"{len(answer)} result(s)"}')
             if answer == 'challenged':
                 challenged = challenged or engine
+            elif answer == 'empty':
+                empty = True
             else:
                 results = merge(results, answer, max_results)
         except Exception as e:
@@ -439,10 +444,17 @@ def search(query, max_results):
             debug(f'{engine[0]}: failed ({e})')
         if len(results) >= enough:
             return results
+    # An engine answered that nothing matches, so the check on another is not worth a 90-second
+    # wait: its window is raised for the user and the search returns.
+    if challenged and empty:
+        raise_check(challenged, query, max_results)
+        return results
     if challenged:
         try:
             # The challenged engine was asked first for a reason, so its results lead once it answers.
-            results = merge(search_engine(challenged, query, max_results, True), results, max_results)
+            answer = search_engine(challenged, query, max_results, True)
+            if answer != 'empty':
+                results = merge(answer, results, max_results)
         except Exception:
             # A partial answer from another engine is what the agent has; the check stays open for later.
             if not results:
@@ -485,10 +497,48 @@ def search_engine(engine, query, max_results, allow_challenge):
                         2,
                     )
             tab.hide()
+        if not data['results'] and data.get('empty'):
+            return 'empty'
         return data['results']
     finally:
         if not keep_open:
             tab.close()
+
+
+# Raise the engine's check in a tab of its own and leave it, without waiting. A tab still on the
+# engine's host is a check already left open. Never fails the search. See web.mjs.
+def raise_check(engine, query, max_results):
+    name, base = engine
+    url = base + urllib.parse.quote(query, safe="-_.!~*'()")
+    try:
+        host = urllib.parse.urlsplit(url).netloc
+        waiting = any(
+            t.get('type') == 'page' and urllib.parse.urlsplit(t.get('url') or '').netloc == host
+            for t in http_json('/json/list')
+        )
+        if not waiting:
+            tab = Tab()
+            keep_open = False
+            try:
+                tab.navigate(url)
+                keep_open = interstitial(extract(tab, max_results, name))
+                if keep_open:
+                    try:
+                        tab.show()
+                    except Exception:
+                        pass
+            finally:
+                if not keep_open:
+                    tab.close()
+            if not keep_open:
+                return
+        print(
+            f'{name}: a bot check is waiting in the Chrome window. This search did not wait for it; '
+            'completing it once lets later searches use that engine again.',
+            file=sys.stderr,
+        )
+    except Exception:
+        pass
 
 
 # Earlier results first, a later list's only where they add a page not already listed.
