@@ -32,8 +32,8 @@ const MIN_USABLE_RESULTS = 3;
 // stderr too, and which engine answered is no use to it.
 const debug = msg => process.env.WEB_SEARCH_DEBUG && console.error(`[web-search] ${msg}`);
 
-// A real results page carries dozens of links even when nothing matched. One with almost none is
-// an interstitial, whatever its wording says.
+// A results page carries dozens of links. One with almost none is an interstitial, whatever its
+// wording says, unless it carries the engine's own "nothing matched" line (`empty`).
 const MIN_SERP_ANCHORS = 10;
 // Under Claude Code's default 2-minute shell timeout, so the agent sees exit 2 rather than a kill.
 const CHALLENGE_WAIT_MS = 90_000;
@@ -301,8 +301,9 @@ async function stopBrowser() {
 const EXTRACT = new URL('./shared/extract.js', import.meta.url);
 const extractionScript = (max, engine) => `(${readFileSync(EXTRACT, 'utf8')})(${max}, ${JSON.stringify(engine)})`;
 
-// Only a page with no results at all: a results page for "recaptcha" prints the word back.
-const interstitial = d => d.results.length === 0 && (d.blocked || d.anchors < MIN_SERP_ANCHORS);
+// Only a page with no results at all: a results page for "recaptcha" prints the word back. `empty`
+// comes first: that page prints the query back too, and a query may contain a check's wording.
+const interstitial = d => d.results.length === 0 && !d.empty && (d.blocked || d.anchors < MIN_SERP_ANCHORS);
 
 async function extract(tab, max, engine) {
   const raw = await tab.evaluate(extractionScript(max, engine));
@@ -317,12 +318,14 @@ async function search(query, max) {
   const enough = Math.min(max, MIN_USABLE_RESULTS);
   let results = [];
   let challenged;
+  let empty = false;
   let failure;
   for (const engine of ENGINES) {
     try {
       const answer = await searchEngine(engine, query, max, false);
-      debug(`${engine.name}: ${answer === 'challenged' ? 'bot check' : `${answer.length} result(s)`}`);
+      debug(`${engine.name}: ${answer === 'challenged' ? 'bot check' : answer === 'empty' ? 'says no results' : `${answer.length} result(s)`}`);
       if (answer === 'challenged') challenged ??= engine;
+      else if (answer === 'empty') empty = true;
       else results = merge(results, answer, max);
     } catch (e) {
       failure ??= e;
@@ -330,10 +333,17 @@ async function search(query, max) {
     }
     if (results.length >= enough) return results;
   }
+  // An engine answered that nothing matches, so the check on another is not worth a 90-second
+  // wait: its window is raised for the user and the search returns.
+  if (challenged && empty) {
+    await raiseCheck(challenged, query, max);
+    return results;
+  }
   if (challenged) {
     try {
       // The challenged engine was asked first for a reason, so its results lead once it answers.
-      results = merge(await searchEngine(challenged, query, max, true), results, max);
+      const answer = await searchEngine(challenged, query, max, true);
+      if (answer !== 'empty') results = merge(answer, results, max);
     } catch (e) {
       // A partial answer from another engine is what the agent has; the check stays open for later.
       if (results.length === 0) throw e;
@@ -376,10 +386,39 @@ async function searchEngine(engine, query, max, allowChallenge) {
       }
       await tab.hide();
     }
+    if (data.results.length === 0 && data.empty) return 'empty';
     return data.results;
   } finally {
     if (!keepOpen) await tab.close();
   }
+}
+
+// Raise the engine's check in a tab of its own and leave it, without waiting. Search tabs close
+// when their search ends, so a tab still on the engine's host is a check already left open, and a
+// second one is not opened beside it. Never fails the search.
+async function raiseCheck(engine, query, max) {
+  const url = engine.url(query);
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+    const host = new URL(url).host;
+    const waiting = list.some(t => t.type === 'page' && URL.canParse(t.url) && new URL(t.url).host === host);
+    if (!waiting) {
+      const tab = await newTab();
+      let keepOpen = false;
+      try {
+        await tab.navigate(url);
+        keepOpen = interstitial(await extract(tab, max, engine.name));
+        if (keepOpen) await tab.show().catch(() => {});
+      } finally {
+        if (!keepOpen) await tab.close();
+      }
+      if (!keepOpen) return;
+    }
+    console.error(
+      `${engine.name}: a bot check is waiting in the Chrome window. This search did not wait for it; ` +
+        'completing it once lets later searches use that engine again.',
+    );
+  } catch {}
 }
 
 // Earlier results first, a later list's only where they add a page not already listed.

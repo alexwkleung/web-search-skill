@@ -74,10 +74,15 @@
     const snippet = snippetFor(a, title) || (description.length > title.length ? description.slice(0, 300) : '');
     results.push({ title: title.slice(0, 180), url: u.href, snippet });
   }
+  const body = document.body ? document.body.innerText : '';
   return JSON.stringify({
     results,
     anchors: document.querySelectorAll('a[href]').length,
+    // The engine's own "nothing matched" line (DuckDuckGo's, Brave's). DuckDuckGo's empty page has
+    // 2 links, as thin as a bot check, so only this line tells them apart. At a line start, where a
+    // query echoed back on a check page cannot sit.
+    empty: /^(No results found for |Not many great matches came back for your search)/m.test(body),
     blocked: /bots use duckduckgo|confirm this search was made by a human|select all squares|verifying you|not a bot|unusual traffic|are you a robot|verify you are human|complete the security check|captcha/i
-      .test(document.body ? document.body.innerText : ''),
+      .test(body),
   });
 }

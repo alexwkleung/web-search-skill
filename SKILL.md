@@ -25,6 +25,7 @@ Search the web first, then `read` the one or two results that answer the questio
 - **Exit code 2 means the search engine served a bot check** and nobody completed it in time. That is not an empty result, and rewording the query won't fix it. Tell the user a check is waiting in the Chrome window. One solve is enough, because it persists on the profile.
 - **Exit code 3 means no Chrome or Chromium was found.** Tell the user. Don't retry.
 - **"No results"** with exit code 0 is a real empty result. Rewording is reasonable.
+- **"a bot check is waiting in the Chrome window"** on stderr, with exit code 0, means one engine found nothing and the other asked for a check, which the search did not wait for. Tell the user the window is open; the result you got still stands.
 
 ## What it does
 
