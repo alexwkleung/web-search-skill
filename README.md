@@ -59,7 +59,7 @@ See [`SKILL.md`](SKILL.md) for what the agent reads.
 
 ## Updating defuddle
 
-`vendor/defuddle.js` is defuddle's browser bundle, currently 0.19.5 (MIT, see `vendor/defuddle.LICENSE`). To update it, download a newer version over it:
+`vendor/defuddle.js` is defuddle's browser bundle, currently 0.19.13 (MIT, see `vendor/defuddle.LICENSE`). To update it, download a newer version over it:
 
 ```bash
 curl -fL https://unpkg.com/defuddle@<version>/dist/index.full.js -o vendor/defuddle.js
